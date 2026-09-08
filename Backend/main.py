@@ -25,6 +25,8 @@ from app.api.routes import user as user_route
 from app.api.routes import inventory as inventory_route
 from app.api.routes import booking as booking_route
 from app.api.routes import recommendation_route
+from app.models import recommendation_log
+
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Coffee Shop API")
