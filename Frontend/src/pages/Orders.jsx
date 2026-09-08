@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../api/axios';
-import { Search, FileText, CheckCircle, Clock, Printer } from 'lucide-react';
+import { Search, FileText, CheckCircle, Clock, Printer, Eye } from 'lucide-react';
 import InvoiceModal from '../components/InvoiceModal';
 
 export default function Orders() {
@@ -18,7 +18,7 @@ export default function Orders() {
     try {
       const response = await api.get('/orders/');
       // Sort orders by created_at descending (newest first)
-      const sortedOrders = response.data.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      const sortedOrders = response.data.sort((a, b) => new Date(b.created_at + 'Z') - new Date(a.created_at + 'Z'));
       setOrders(sortedOrders);
     } catch (error) {
       console.error('Error fetching orders:', error);
@@ -82,7 +82,7 @@ export default function Orders() {
                         <FileText size={16} className="text-gray-400" /> {order.order_number}
                       </td>
                       <td className="p-4 text-gray-500">
-                        {new Date(order.created_at).toLocaleString()}
+                        {new Date(order.created_at + 'Z').toLocaleString()}
                       </td>
                       <td className="p-4 text-gray-600">
                         <span className="bg-gray-100 px-2 py-1 rounded text-xs">
@@ -103,10 +103,10 @@ export default function Orders() {
                       <td className="p-4 text-center">
                         <button 
                           onClick={() => setSelectedOrderForInvoice(order)}
-                          className="p-2 text-gray-500 hover:text-orange-600 bg-gray-100 hover:bg-orange-50 rounded-lg transition-colors inline-flex items-center gap-1 text-sm font-medium"
-                          title="Print Invoice"
+                          className="p-2 text-blue-500 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors inline-flex items-center gap-1 text-sm font-medium"
+                          title="View Order Details"
                         >
-                          <Printer size={16} /> Print
+                          <Eye size={16} /> View
                         </button>
                       </td>
                     </tr>

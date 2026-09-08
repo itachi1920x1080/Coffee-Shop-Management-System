@@ -4,7 +4,7 @@ import { ShoppingCart, Plus, Minus, Trash2, X, Search, Printer } from 'lucide-re
 import { QRCodeCanvas } from 'qrcode.react';
 import { BakongKHQR, khqrData, IndividualInfo } from 'bakong-khqr';
 import InvoiceModal from '../components/InvoiceModal';
-
+import RecommendationWidget from '../components/RecommendationWidget';
 export default function POS() {
   const [menus, setMenus] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -12,7 +12,8 @@ export default function POS() {
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  
+  const [customers, setCustomers] = useState([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
   // Bookings state
   const [unpaidBookings, setUnpaidBookings] = useState([]);
   const [selectedBookingId, setSelectedBookingId] = useState('');
@@ -32,14 +33,16 @@ export default function POS() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [menusRes, categoriesRes, bookingsRes, userRes] = await Promise.all([
+        const [menusRes, categoriesRes, bookingsRes, userRes, customersRes] = await Promise.all([
           api.get('/menus/'),
           api.get('/categories/'),
           api.get('/workspace/bookings'),
-          api.get('/auth/me').catch(() => ({ data: { username: 'Unknown' } }))
+          api.get('/auth/me').catch(() => ({ data: { username: 'Unknown' } })),
+          api.get('/customers/').catch(() => ({ data: [] }))
         ]);
         setMenus(menusRes.data);
         setCashierName(userRes.data.username);
+        setCustomers(customersRes.data);
         
         // Filter unpaid bookings
         const activeUnpaidBookings = bookingsRes.data.filter(b => b.payment_status !== 'Paid' && b.status !== 'Cancelled');
@@ -210,6 +213,28 @@ export default function POS() {
               className="w-full pl-10 pr-4 py-2 bg-gray-50 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:bg-white focus:outline-none transition-colors"
             />
           </div>
+        </div>
+
+        {/* Customer Selection and Recommendation */}
+        <div className="mb-4">
+            <div className="flex items-center gap-4">
+                <label className="text-gray-700 font-medium whitespace-nowrap">Select Customer:</label>
+                <select 
+                    className="border border-gray-200 p-2 rounded-lg w-full md:w-1/3 bg-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                >
+                    <option value="">-- Walk-in Customer --</option>
+                    {customers.map(customer => (
+                        <option key={customer.id} value={customer.id}>
+                            {customer.name} {customer.phone ? `- ${customer.phone}` : ''}
+                        </option>
+                    ))}
+                    <option value="9999">New Customer (Cold Start Demo)</option>
+                </select>
+            </div>
+            
+            <RecommendationWidget customerId={selectedCustomerId} onAddToCart={addToCart} />
         </div>
         
         {/* Category Navigation Bar */}

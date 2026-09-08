@@ -24,6 +24,7 @@ from app.api.routes import ai as ai_route
 from app.api.routes import user as user_route
 from app.api.routes import inventory as inventory_route
 from app.api.routes import booking as booking_route
+from app.api.routes import recommendation_route
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Coffee Shop API")
@@ -64,6 +65,7 @@ app.include_router(ai_route.router, prefix="/ai", tags=["AI Generation"])
 app.include_router(user_route.router, prefix="/users", tags=["Users (Staff)"])
 app.include_router(inventory_route.router, prefix="/inventory", tags=["Inventory"])
 app.include_router(booking_route.router, prefix="/workspace", tags=["Workspace Bookings"])
+app.include_router(recommendation_route.router,prefix="/ai",tags=["AI Recommendation"])
 
 
 @app.get("/")
