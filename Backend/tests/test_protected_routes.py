@@ -4,8 +4,11 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.config import settings
 from app.api.routes import (
     ai,
     booking,
@@ -145,16 +148,48 @@ def test_database_identity_diagnostic_is_admin_only():
         "schema_name": "public",
         "search_path": "public",
         "application_name": "api",
-        "postgres_version": "PostgreSQL test version",
+        "database_version": "PostgreSQL test version",
     }
     db = Mock()
+    db.get_bind.return_value.dialect.name = "postgresql"
     db.execute.return_value.mappings.return_value.first.return_value = identity
     admin = _client(current_user=SimpleNamespace(role="admin"), db=db)
 
     response = admin.get("/debug/database-identity")
 
     assert response.status_code == 200
-    assert response.json() == identity
+    assert response.json() == {
+        "api_database_mode": settings.API_DATABASE_MODE,
+        "dialect": "postgresql",
+        "database": identity,
+    }
+
+
+def test_database_identity_diagnostic_supports_sqlite():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+    )
+    with Session(engine) as db:
+        admin = _client(current_user=SimpleNamespace(role="admin"), db=db)
+
+        response = admin.get("/debug/database-identity")
+
+    engine.dispose()
+    assert response.status_code == 200
+    assert response.json()["dialect"] == "sqlite"
+    assert response.json()["database"]["database_name"] == "SQLite"
+    assert response.json()["database"]["database_version"]
+
+
+def test_database_identity_diagnostic_rejects_unsupported_dialect():
+    db = Mock()
+    db.get_bind.return_value.dialect.name = "mysql"
+    admin = _client(current_user=SimpleNamespace(role="admin"), db=db)
+
+    response = admin.get("/debug/database-identity")
+
+    assert response.status_code == 501
 
 
 def test_cashier_cannot_access_financial_or_manual_stock_operations():

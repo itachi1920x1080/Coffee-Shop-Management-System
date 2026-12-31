@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
+from app.core.config import settings
 from app.db.database import get_db
 from app.models.user import User
 
@@ -38,8 +39,9 @@ def read_debug_database_identity(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ):
-    row = db.execute(
-        text(
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        query = text(
             """
             SELECT
                 current_database() AS database_name,
@@ -47,8 +49,35 @@ def read_debug_database_identity(
                 current_schema() AS schema_name,
                 current_setting('search_path') AS search_path,
                 current_setting('application_name') AS application_name,
-                version() AS postgres_version
+                version() AS database_version
             """
         )
-    ).mappings().first()
-    return dict(row)
+    elif dialect == "sqlite":
+        query = text(
+            """
+            SELECT
+                'SQLite' AS database_name,
+                NULL AS database_user,
+                'main' AS schema_name,
+                NULL AS search_path,
+                NULL AS application_name,
+                sqlite_version() AS database_version
+            """
+        )
+    else:
+        raise HTTPException(
+            status_code=501,
+            detail=f"Database identity diagnostics do not support dialect '{dialect}'.",
+        )
+
+    row = db.execute(query).mappings().first()
+    if row is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Database identity query returned no result.",
+        )
+    return {
+        "api_database_mode": settings.API_DATABASE_MODE,
+        "dialect": dialect,
+        "database": dict(row),
+    }
