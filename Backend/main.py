@@ -45,6 +45,7 @@ from app.api.routes import category as category_route
 from app.api.routes import customer as customer_route
 from app.api.routes import dashboard as dashboard_route
 from app.api.routes import discount as discount_route
+from app.api.routes import debug as debug_route
 from app.api.routes import expense as expense_route
 from app.api.routes import inventory as inventory_route
 from app.api.routes import menu as menu_route
@@ -133,6 +134,7 @@ app.include_router(booking_route.router, prefix="/workspace", tags=["Workspace B
 app.include_router(recommendation_route.router, prefix="/ai", tags=["AI Recommendation"])
 app.include_router(poster_route.router, prefix="/ai-poster", tags=["AI Poster Generator"])
 app.include_router(discount_route.router, prefix="/discounts", tags=["Discounts"])
+app.include_router(debug_route.router, prefix="/debug", tags=["Diagnostics"])
 app.include_router(settings_route.router, prefix="/settings", tags=["Settings"])
 app.include_router(sync_route.router, prefix="/sync", tags=["Synchronization"])
 

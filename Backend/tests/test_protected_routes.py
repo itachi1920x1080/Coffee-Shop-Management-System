@@ -9,6 +9,7 @@ from app.api.deps import get_current_user
 from app.api.routes import (
     ai,
     booking,
+    debug as debug_route,
     expense,
     face_auth,
     inventory,
@@ -35,6 +36,7 @@ def _client(current_user=None, db=None):
     app.include_router(report.router, prefix="/reports")
     app.include_router(table.router, prefix="/tables")
     app.include_router(booking.router, prefix="/workspace")
+    app.include_router(debug_route.router, prefix="/debug")
     app.dependency_overrides[get_db] = lambda: db if db is not None else Mock()
     if current_user is not None:
         app.dependency_overrides[get_current_user] = lambda: current_user
@@ -97,6 +99,37 @@ def test_cashier_cannot_read_internal_menu_recipe():
     response = client.get("/menus/1/recipe")
 
     assert response.status_code == 403
+
+
+def test_menu_database_diagnostic_is_admin_only_and_returns_target_rows():
+    unauthenticated = _client()
+    assert unauthenticated.get("/debug/menu-records").status_code == 401
+
+    cashier = _client(current_user=SimpleNamespace(role="cashier"))
+    assert cashier.get("/debug/menu-records").status_code == 403
+
+    db = Mock()
+    db.execute.return_value.mappings.return_value.all.return_value = [
+        {
+            "id": 41,
+            "uuid": "a9d4bd9d-example",
+            "code": "TEST-041",
+            "category_id": 1,
+            "sync_status": "synced",
+            "updated_at": "2026-12-31T00:00:00Z",
+        }
+    ]
+    admin = _client(current_user=SimpleNamespace(role="admin"), db=db)
+
+    response = admin.get("/debug/menu-records")
+
+    assert response.status_code == 200
+    assert response.json()["records"][0]["id"] == 41
+    assert db.execute.call_args.args[1] == {
+        "local_id": 41,
+        "cloud_id": 81,
+        "target_uuid": "351bbfc4-abf4-4e90-bf00-3d8a2a3f9e4c",
+    }
 
 
 def test_cashier_cannot_access_financial_or_manual_stock_operations():
