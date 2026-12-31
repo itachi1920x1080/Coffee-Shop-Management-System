@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime, timezone
 
 from sqlalchemy.orm import Session, selectinload
@@ -11,6 +12,9 @@ from app.schemas.menu import MenuCreate, MenuUpdate
 from app.services.discount_service import discount_targets_menu
 from app.services.inventory_service import replace_menu_recipe
 from app.services.sync_service import queue_sync_change, trigger_background_sync_if_local
+
+logger = logging.getLogger(__name__)
+MENU_DIAGNOSTIC_IDS = {41, 80, 81}
 
 
 def validate_menu_price_against_discounts(
@@ -43,7 +47,17 @@ def validate_menu_price_against_discounts(
 
 
 def get_menu(db: Session, menu_id: int):
-    return (
+    diagnostic = menu_id in MENU_DIAGNOSTIC_IDS
+    if diagnostic:
+        bind = db.get_bind()
+        logger.info(
+            "[MENU DEBUG] dialect=%s database=%s requested_id=%s",
+            bind.dialect.name,
+            bind.url.database,
+            menu_id,
+        )
+
+    menu = (
         db.query(Menu)
         .options(
             selectinload(Menu.category),
@@ -52,6 +66,18 @@ def get_menu(db: Session, menu_id: int):
         .filter(Menu.id == menu_id)
         .first()
     )
+    if diagnostic:
+        if menu is None:
+            logger.info("[MENU DEBUG] menu_id=%s not found", menu_id)
+        else:
+            logger.info(
+                "[MENU DEBUG] returned_id=%s uuid=%s code=%s category_id=%s",
+                menu.id,
+                menu.uuid,
+                menu.code,
+                menu.category_id,
+            )
+    return menu
 
 
 def get_menu_by_code(db: Session, code: str):
