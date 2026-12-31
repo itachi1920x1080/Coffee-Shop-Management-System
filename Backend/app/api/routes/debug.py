@@ -31,3 +31,24 @@ def read_debug_menu_records(
         },
     ).mappings().all()
     return {"records": [dict(row) for row in rows]}
+
+
+@router.get("/database-identity")
+def read_debug_database_identity(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    row = db.execute(
+        text(
+            """
+            SELECT
+                current_database() AS database_name,
+                current_user AS database_user,
+                current_schema() AS schema_name,
+                current_setting('search_path') AS search_path,
+                current_setting('application_name') AS application_name,
+                version() AS postgres_version
+            """
+        )
+    ).mappings().first()
+    return dict(row)

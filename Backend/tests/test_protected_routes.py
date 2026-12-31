@@ -132,6 +132,31 @@ def test_menu_database_diagnostic_is_admin_only_and_returns_target_rows():
     }
 
 
+def test_database_identity_diagnostic_is_admin_only():
+    unauthenticated = _client()
+    assert unauthenticated.get("/debug/database-identity").status_code == 401
+
+    cashier = _client(current_user=SimpleNamespace(role="cashier"))
+    assert cashier.get("/debug/database-identity").status_code == 403
+
+    identity = {
+        "database_name": "neondb",
+        "database_user": "app_user",
+        "schema_name": "public",
+        "search_path": "public",
+        "application_name": "api",
+        "postgres_version": "PostgreSQL test version",
+    }
+    db = Mock()
+    db.execute.return_value.mappings.return_value.first.return_value = identity
+    admin = _client(current_user=SimpleNamespace(role="admin"), db=db)
+
+    response = admin.get("/debug/database-identity")
+
+    assert response.status_code == 200
+    assert response.json() == identity
+
+
 def test_cashier_cannot_access_financial_or_manual_stock_operations():
     client = _client(current_user=SimpleNamespace(role="cashier"))
     requests = [
