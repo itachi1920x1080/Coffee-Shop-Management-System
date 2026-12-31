@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from pydantic import BaseModel
-from typing import Optional
+from typing import Literal, Optional
 from app.db.database import get_db
+from app.api.deps import get_current_manager, get_current_user
 
 # Import Schemas និង Service ថ្មីរបស់យើង
 from app.schemas.recommendation_schema import RecommendationResponse, PopularResponse
@@ -14,19 +15,15 @@ from app.models.menu import Menu
 class TrackingRequest(BaseModel):
     menu_id: int
     customer_id: Optional[int] = None
-    action: str  # 'click' ឬ 'order'
+    action: Literal["click", "order"]
 
 router = APIRouter()
 
-@router.get("/recommendations/{customer_id}", response_model=RecommendationResponse)
-def get_recommendations(customer_id: int, db: Session = Depends(get_db)):
-    """
-    ទទួលបានមុខម្ហូបណែនាំសម្រាប់អតិថិជនជាក់លាក់ណាមួយ (Personalized Recommendations)
-    """
-    result = RecommendationService.get_customer_recommendations(db, customer_id)
-    return result
-
-@router.get("/popular", response_model=PopularResponse)
+@router.get(
+    "/popular",
+    response_model=PopularResponse,
+    dependencies=[Depends(get_current_user)],
+)
 def get_popular_products(db: Session = Depends(get_db)):
     """
     ទទួលបានបញ្ជីមុខម្ហូបដែលលក់ដាច់ជាងគេប្រចាំហាង (Popular Products)
@@ -34,7 +31,23 @@ def get_popular_products(db: Session = Depends(get_db)):
     items = RecommendationService.get_popular_items(db, limit=10)
     return {"items": items}
 
-@router.post("/track", status_code=status.HTTP_201_CREATED)
+@router.get(
+    "/recommendations/{customer_id}",
+    response_model=RecommendationResponse,
+    dependencies=[Depends(get_current_user)],
+)
+def get_recommendations(customer_id: int, db: Session = Depends(get_db)):
+    """
+    ទទួលបានមុខម្ហូបណែនាំសម្រាប់អតិថិជនជាក់លាក់ណាមួយ (Personalized Recommendations)
+    """
+    result = RecommendationService.get_customer_recommendations(db, customer_id)
+    return result
+
+@router.post(
+    "/track",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(get_current_user)],
+)
 def track_recommendation_action(data: TrackingRequest, db: Session = Depends(get_db)):
     log_entry = RecommendationLog(
         menu_id=data.menu_id,
@@ -45,7 +58,7 @@ def track_recommendation_action(data: TrackingRequest, db: Session = Depends(get
     db.commit()
     return {"message": "Tracking saved successfully"}
 
-@router.get("/analytics")
+@router.get("/analytics", dependencies=[Depends(get_current_manager)])
 def get_recommendation_analytics(db: Session = Depends(get_db)):
     total_clicks = db.query(RecommendationLog).filter(RecommendationLog.action == 'click').count()
     total_orders = db.query(RecommendationLog).filter(RecommendationLog.action == 'order').count()

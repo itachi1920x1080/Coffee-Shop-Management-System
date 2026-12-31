@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.db.database import Base
 # Import all models to ensure they are registered with Base.metadata
-from app.models import user, category, menu, table, customer, order, payment, expense, recommendation_log, booking, inventory
+from app.models import user, category, menu, table, customer, order, payment, expense, recommendation_log, booking, inventory, poster, workspace, user_activity, discount_history, stock_control, sync
 from app.core.config import settings
 
 target_metadata = Base.metadata

@@ -1,0 +1,241 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.api.deps import get_current_user
+from app.api.routes import (
+    ai,
+    booking,
+    expense,
+    face_auth,
+    inventory,
+    menu as menu_route,
+    poster_route,
+    recommendation_route,
+    report,
+    table,
+    upload,
+)
+from app.db.database import get_db
+
+
+def _client(current_user=None, db=None):
+    app = FastAPI()
+    app.include_router(poster_route.router, prefix="/ai-poster")
+    app.include_router(upload.router, prefix="/uploads")
+    app.include_router(ai.router, prefix="/ai")
+    app.include_router(menu_route.router, prefix="/menus")
+    app.include_router(recommendation_route.router, prefix="/ai")
+    app.include_router(face_auth.router, prefix="/face-auth")
+    app.include_router(expense.router, prefix="/expenses")
+    app.include_router(inventory.router, prefix="/inventory")
+    app.include_router(report.router, prefix="/reports")
+    app.include_router(table.router, prefix="/tables")
+    app.include_router(booking.router, prefix="/workspace")
+    app.dependency_overrides[get_db] = lambda: db if db is not None else Mock()
+    if current_user is not None:
+        app.dependency_overrides[get_current_user] = lambda: current_user
+    return TestClient(app)
+
+
+def test_sensitive_routes_require_authentication():
+    client = _client()
+    requests = [
+        ("post", "/ai-poster/generate-poster/1", {"json": {}}),
+        ("get", "/ai-poster/posters/1", {}),
+        ("get", "/ai-poster/posters/1/download", {}),
+        ("delete", "/ai-poster/posters/1", {}),
+        ("post", "/ai/generate-menu", {"json": {"category": "Tea"}}),
+        (
+            "post",
+            "/ai/generate-description",
+            {"json": {"name": "Tea", "type": "menu"}},
+        ),
+        ("get", "/ai/recommendations/1", {}),
+        ("get", "/ai/popular", {}),
+        ("post", "/ai/track", {"json": {"menu_id": 1, "action": "click"}}),
+        ("get", "/ai/analytics", {}),
+        (
+            "post",
+            "/face-auth/register/1",
+            {"files": {"file": ("face.png", b"image", "image/png")}},
+        ),
+    ]
+
+    for method, path, kwargs in requests:
+        response = getattr(client, method)(path, **kwargs)
+        assert response.status_code == 401, (method, path, response.text)
+
+
+def test_cashier_cannot_generate_ai_or_register_faces():
+    cashier = SimpleNamespace(role="cashier")
+    client = _client(current_user=cashier)
+
+    ai_response = client.post("/ai/generate-menu", json={"category": "Tea"})
+    poster_response = client.post(
+        "/ai-poster/generate-poster/1",
+        json={},
+    )
+    delete_response = client.delete("/ai-poster/posters/1")
+    face_response = client.post(
+        "/face-auth/register/1",
+        files={"file": ("face.png", b"image", "image/png")},
+    )
+
+    assert ai_response.status_code == 403
+    assert poster_response.status_code == 403
+    assert delete_response.status_code == 403
+    assert face_response.status_code == 403
+
+
+def test_cashier_cannot_read_internal_menu_recipe():
+    client = _client(current_user=SimpleNamespace(role="cashier"))
+
+    response = client.get("/menus/1/recipe")
+
+    assert response.status_code == 403
+
+
+def test_cashier_cannot_access_financial_or_manual_stock_operations():
+    client = _client(current_user=SimpleNamespace(role="cashier"))
+    requests = [
+        ("get", "/expenses/", {}),
+        ("get", "/expenses/1", {}),
+        ("post", "/expenses/", {"json": {"title": "Supplies", "amount": 10, "category": "Other"}}),
+        ("put", "/expenses/1", {"json": {"amount": 12}}),
+        ("delete", "/expenses/1", {}),
+        (
+            "get",
+            "/reports/summary?start_date=2025-01-01&end_date=2025-01-31",
+            {},
+        ),
+        (
+            "get",
+            "/reports/export/csv?start_date=2025-01-01&end_date=2025-01-31",
+            {},
+        ),
+        (
+            "get",
+            "/reports/export/pdf?start_date=2025-01-01&end_date=2025-01-31",
+            {},
+        ),
+        (
+            "put",
+            "/inventory/1/stock",
+            {"json": {"amount": 1, "action": "add"}},
+        ),
+        ("post", "/tables/", {"json": {"number": "T01", "capacity": 4}}),
+        ("put", "/tables/1", {"json": {"capacity": 5}}),
+        ("delete", "/tables/1", {}),
+        (
+            "post",
+            "/workspace/rooms",
+            {"json": {"name": "Room A", "capacity": 4, "price_per_hour": 10}},
+        ),
+        ("put", "/workspace/rooms/1", {"json": {"capacity": 5}}),
+        ("delete", "/workspace/rooms/1", {}),
+        ("post", "/workspace/sofas", {"json": {"name": "Sofa A"}}),
+        ("put", "/workspace/sofas/1", {"json": {"capacity": 5}}),
+        ("delete", "/workspace/sofas/1", {}),
+    ]
+
+    for method, path, kwargs in requests:
+        response = getattr(client, method)(path, **kwargs)
+        assert response.status_code == 403, (method, path, response.text)
+
+
+def test_manager_can_generate_poster_as_the_authenticated_user(monkeypatch):
+    manager = SimpleNamespace(role="manager", id=9)
+    client = _client(current_user=manager)
+    generation_args = {}
+
+    def generate_poster(**kwargs):
+        generation_args.update(kwargs)
+        return {
+            "id": 1,
+            "menu_id": 2,
+            "product_name": "Latte",
+            "poster_path": "/uploads/posters/latte.png",
+            "poster_url": "/uploads/posters/latte.png",
+            "status": "generated",
+        }
+
+    monkeypatch.setattr(
+        poster_route.PosterService,
+        "generate_and_save_poster",
+        generate_poster,
+    )
+
+    response = client.post("/ai-poster/generate-poster/2", json={})
+
+    assert response.status_code == 200
+    assert generation_args["user_id"] == 9
+
+
+def test_poster_file_path_cannot_escape_poster_directory():
+    with pytest.raises(HTTPException) as error:
+        poster_route._get_poster_file_path("../../README.md")
+
+    assert error.value.status_code == 404
+
+
+def test_authenticated_user_can_read_upload_and_path_traversal_is_rejected(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(upload, "UPLOADS_DIRECTORY", tmp_path)
+    (tmp_path / "menu.webp").write_bytes(b"image")
+    client = _client(current_user=SimpleNamespace(role="cashier"))
+
+    response = client.get("/uploads/menu.webp")
+    traversal_response = client.get("/uploads/%2E%2E%2FREADME.md")
+
+    assert response.status_code == 200
+    assert response.content == b"image"
+    assert traversal_response.status_code == 404
+
+
+def test_authenticated_user_can_download_poster(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(poster_route.PosterService, "POSTER_DIR", str(tmp_path))
+    poster_file = tmp_path / "latte.png"
+    poster_file.write_bytes(b"poster")
+    db = Mock()
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(
+        id=1,
+        poster_path=str(poster_file),
+    )
+    client = _client(current_user=SimpleNamespace(role="cashier"), db=db)
+
+    response = client.get("/ai-poster/posters/1/download")
+
+    assert response.status_code == 200
+    assert response.content == b"poster"
+
+
+def test_popular_route_remains_reachable_with_authentication(monkeypatch):
+    manager = SimpleNamespace(role="manager")
+    client = _client(current_user=manager)
+    monkeypatch.setattr(
+        recommendation_route.RecommendationService,
+        "get_popular_items",
+        lambda db, limit: [],
+    )
+
+    response = client.get("/ai/popular")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+def test_recommendation_action_rejects_unknown_values():
+    client = _client(current_user=SimpleNamespace(role="cashier"))
+
+    response = client.post("/ai/track", json={"menu_id": 1, "action": "delete"})
+
+    assert response.status_code == 422

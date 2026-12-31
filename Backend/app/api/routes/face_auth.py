@@ -1,16 +1,21 @@
 import json
 import numpy as np
-import face_recognition
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.database import get_db
+from app.api.deps import get_current_admin
 from app.models.user import User
 from app.core.security import create_access_token
 
 router = APIRouter()
 
 @router.post("/register/{user_id}")
-async def register_face(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def register_face(
+    user_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _current_admin: User = Depends(get_current_admin),
+):
     """API សម្រាប់ឱ្យ Admin ចុះឈ្មោះផ្ទៃមុខបុគ្គលិកចូលទៅក្នុងប្រព័ន្ធ"""
     
     user = db.query(User).filter(User.id == user_id).first()
@@ -18,6 +23,8 @@ async def register_face(user_id: int, file: UploadFile = File(...), db: Session 
         raise HTTPException(status_code=404, detail="រកមិនឃើញបុគ្គលិកនេះទេ (User not found)")
 
     try:
+        import face_recognition
+
         # អានរូបភាពដែលបានអាប់ឡូត
         image_content = await file.read()
         import io
@@ -47,6 +54,8 @@ async def login_with_face(file: UploadFile = File(...), db: Session = Depends(ge
     """API សម្រាប់ទទួលរូបភាពពីកាមេរ៉ា ហើយផ្ទៀងផ្ទាត់ដើម្បី Login"""
     
     try:
+        import face_recognition
+
         image_content = await file.read()
         import io
         
@@ -62,6 +71,9 @@ async def login_with_face(file: UploadFile = File(...), db: Session = Depends(ge
         users_with_faces = db.query(User).filter(User.face_encoding != None).all()
 
         for user in users_with_faces:
+            if not user.is_active:
+                continue
+
             # បំប្លែង JSON String មកជា Numpy Array វិញ
             known_encoding = np.array(json.loads(user.face_encoding))
             
@@ -70,7 +82,9 @@ async def login_with_face(file: UploadFile = File(...), db: Session = Depends(ge
             
             if results[0]:  # ប្រសិនបើត្រូវគ្នា (Match)
                 # បង្កើត Token ឱ្យគាត់ Login ចូលប្រព័ន្ធ
-                access_token = create_access_token(data={"sub": user.username})
+                access_token = create_access_token(
+                    data={"sub": user.username, "ver": user.token_version}
+                )
                 return {
                     "access_token": access_token, 
                     "token_type": "bearer",

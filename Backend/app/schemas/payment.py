@@ -1,11 +1,13 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
+from uuid import UUID
 
 class PaymentCreate(BaseModel):
     order_id: int
     amount_received: float
     # តម្រូវឲ្យប្រើតែពាក្យ USD ឬ KHR ប៉ុណ្ណោះ
     payment_currency: str = Field(default="USD", pattern="^(USD|KHR)$")
+    idempotency_key: UUID | None = None
 
 class PaymentResponse(BaseModel):
     id: int

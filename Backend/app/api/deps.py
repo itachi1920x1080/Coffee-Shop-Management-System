@@ -19,14 +19,18 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         # Decode the token to get the username
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         username: str = payload.get("sub")
-        if username is None:
+        token_version = payload.get("ver", 0)
+        if not isinstance(username, str) or not username or type(token_version) is not int:
             raise credentials_exception
     except JWTError:
         raise credentials_exception
-    
+
     # Find the user in the database
+
     user = db.query(User).filter(User.username == username).first()
     if user is None:
+        raise credentials_exception
+    if token_version != getattr(user, "token_version", 0):
         raise credentials_exception
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")

@@ -1,7 +1,10 @@
-from sqlalchemy import Column, Integer, String, Boolean
-from app.db.database import Base
+from sqlalchemy import Boolean, Column, Integer, String
 
-class Customer(Base):
+from app.db.database import Base
+from app.models.sync_mixin import SyncMetadataMixin
+
+
+class Customer(SyncMetadataMixin, Base):
     __tablename__ = "customers"
 
     id = Column(Integer, primary_key=True, index=True)

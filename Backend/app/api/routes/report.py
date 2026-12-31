@@ -10,7 +10,7 @@ from reportlab.lib.pagesizes import letter
 from app.db.database import get_db
 from app.schemas.report import FinancialReportResponse
 from app.crud import crud_report
-from app.api.deps import get_current_user
+from app.api.deps import get_current_manager
 from app.models.user import User
 
 router = APIRouter()
@@ -20,7 +20,7 @@ def read_financial_report(
     start_date: date = Query(..., description="ទម្រង់: YYYY-MM-DD"),
     end_date: date = Query(..., description="ទម្រង់: YYYY-MM-DD"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_manager)
 ):
     if start_date > end_date:
         raise HTTPException(status_code=400, detail="Start date cannot be after end date")
@@ -31,7 +31,7 @@ def export_report_csv(
     start_date: date = Query(...),
     end_date: date = Query(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_manager)
 ):
     report = crud_report.get_financial_summary(db, start_date=start_date, end_date=end_date)
     
@@ -53,7 +53,7 @@ def export_report_pdf(
     start_date: date = Query(...),
     end_date: date = Query(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_manager)
 ):
     report = crud_report.get_financial_summary(db, start_date=start_date, end_date=end_date)
     

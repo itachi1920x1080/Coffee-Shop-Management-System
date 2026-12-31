@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import func, cast, Date
-from datetime import datetime, timezone
+from sqlalchemy import func
+from datetime import datetime, time, timedelta, timezone
 
 from app.models.order import Order, OrderItem
 from app.models.customer import Customer
@@ -11,16 +11,20 @@ from app.schemas.dashboard import DashboardMetricsResponse, BestSellingMenu
 def get_dashboard_metrics(db: Session) -> DashboardMetricsResponse:
     # យកកាលបរិច្ឆេទថ្ងៃនេះ
     today = datetime.now(timezone.utc).date()
+    start_of_today = datetime.combine(today, time.min)
+    start_of_tomorrow = start_of_today + timedelta(days=1)
 
     # 1. រាប់ចំនួន Order ថ្ងៃនេះ
     today_orders_count = db.query(Order).filter(
-        cast(Order.created_at, Date) == today,
+        Order.created_at >= start_of_today,
+        Order.created_at < start_of_tomorrow,
         Order.status == "Paid"
     ).count()
 
     # 2. បូកសរុបប្រាក់ចំណូលថ្ងៃនេះ
     today_income_result = db.query(func.sum(Order.total_amount)).filter(
-        cast(Order.created_at, Date) == today,
+        Order.created_at >= start_of_today,
+        Order.created_at < start_of_tomorrow,
         Order.status == "Paid"
     ).scalar()
     today_income = today_income_result if today_income_result else 0.0
@@ -30,7 +34,8 @@ def get_dashboard_metrics(db: Session) -> DashboardMetricsResponse:
 
     # 3.1 បូកសរុបការចំណាយថ្ងៃនេះ (Today's Expenses)
     today_expenses_result = db.query(func.sum(Expense.amount)).filter(
-        cast(Expense.created_at, Date) == today
+        Expense.created_at >= start_of_today,
+        Expense.created_at < start_of_tomorrow
     ).scalar()
     today_expenses = today_expenses_result if today_expenses_result else 0.0
 

@@ -1,17 +1,18 @@
 import os
 import json
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 from app.core.config import settings
+from app.api.deps import get_current_manager
 
 router = APIRouter()
 
 class AIGenerateRequest(BaseModel):
     category: str
 
-@router.post("/generate-menu")
+@router.post("/generate-menu", dependencies=[Depends(get_current_manager)])
 def generate_menu_items(data: AIGenerateRequest):
     try:
         api_key = settings.GEMINI_API_KEY
@@ -51,7 +52,7 @@ class AIDescriptionRequest(BaseModel):
     name: str
     type: str # "category" or "menu"
 
-@router.post("/generate-description")
+@router.post("/generate-description", dependencies=[Depends(get_current_manager)])
 def generate_description(data: AIDescriptionRequest):
     try:
         api_key = settings.GEMINI_API_KEY

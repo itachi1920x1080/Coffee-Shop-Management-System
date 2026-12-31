@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
@@ -7,7 +7,8 @@ class RoomBase(BaseModel):
     name: str
     capacity: int
     price_per_hour: float
-    status: str = "Available"
+    status: str = Field(default="Available", pattern="^(Available|Occupied|Reserved|Maintenance)$")
+    floor: Optional[str] = "Ground Floor"
 
 class RoomCreate(RoomBase):
     pass
@@ -16,14 +17,14 @@ class RoomUpdate(BaseModel):
     name: Optional[str] = None
     capacity: Optional[int] = None
     price_per_hour: Optional[float] = None
-    status: Optional[str] = None
+    status: Optional[str] = Field(default=None, pattern="^(Available|Occupied|Reserved|Maintenance)$")
+    floor: Optional[str] = None
 
 class RoomResponse(RoomBase):
     id: int
 
     class Config:
         from_attributes = True
-        orm_mode = True
 
 # Booking Schemas
 class BookingBase(BaseModel):
@@ -58,4 +59,3 @@ class BookingResponse(BookingBase):
 
     class Config:
         from_attributes = True
-        orm_mode = True
