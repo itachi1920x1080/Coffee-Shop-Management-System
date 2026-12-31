@@ -80,6 +80,18 @@ def get_menu(db: Session, menu_id: int):
     return menu
 
 
+def get_menu_by_uuid(db: Session, menu_uuid: str):
+    return (
+        db.query(Menu)
+        .options(
+            selectinload(Menu.category),
+            selectinload(Menu.recipe_items).selectinload(MenuRecipeItem.inventory),
+        )
+        .filter(Menu.uuid == menu_uuid)
+        .first()
+    )
+
+
 def get_menu_by_code(db: Session, code: str):
     return db.query(Menu).filter(Menu.code == code).first()
 

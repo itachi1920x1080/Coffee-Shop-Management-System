@@ -1,4 +1,3 @@
-import uuid as uuid_lib
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -7,6 +6,7 @@ import threading
 import time
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
@@ -86,8 +86,10 @@ def _normalize_value(value: Any) -> Any:
 
 
 def _serialize_entity(entity_type: str, obj: Any) -> dict[str, Any]:
-    if entity_type != "setting" and hasattr(obj, "uuid") and not obj.uuid:
-        obj.uuid = str(uuid_lib.uuid4())
+    if entity_type != "setting" and not getattr(obj, "uuid", None):
+        raise ValueError(
+            f"Cannot synchronize existing {entity_type} record without a UUID."
+        )
     if entity_type == "user":
         return {
             "uuid": obj.uuid,
@@ -339,9 +341,11 @@ def queue_sync_change(
     """
     if not isinstance(db, Session):
         return None
+    if settings.API_DATABASE_MODE == "postgres" and not _is_app_local_db(db):
+        return None
     record_uuid = getattr(record, "uuid", None) or getattr(record, "key", None)
     if not record_uuid:
-        return None
+        raise ValueError(f"Cannot queue {entity_type} synchronization without a UUID or key.")
 
     now = _utcnow()
     if hasattr(record, "sync_status") and operation != "delete":
@@ -410,6 +414,23 @@ def _get_or_create_sync_state(db: Session) -> SyncState:
 
 
 def get_sync_status_summary(db: Session) -> dict[str, Any]:
+    if settings.API_DATABASE_MODE == "postgres":
+        db.execute(text("SELECT 1"))
+        return {
+            "status": "ONLINE",
+            "is_online": True,
+            "cloud_configured": True,
+            "cloud_target": "PostgreSQL Primary",
+            "local_storage": "PostgreSQL Primary",
+            "last_successful_sync_at": None,
+            "last_attempt_at": None,
+            "last_error": None,
+            "pending_count": 0,
+            "synced_count": 0,
+            "failed_count": 0,
+            "conflict_count": 0,
+        }
+
     state = _get_or_create_sync_state(db)
     pending_count = db.query(SyncOutbox).filter(SyncOutbox.status == "pending").count()
     synced_count = db.query(SyncOutbox).filter(SyncOutbox.status == "synced").count()
@@ -437,6 +458,9 @@ def get_sync_status_summary(db: Session) -> dict[str, Any]:
 
 
 def refresh_connectivity_state(db: Session | None = None) -> tuple[bool, str | None]:
+    if settings.API_DATABASE_MODE == "postgres":
+        return check_cloud_connectivity()
+
     reachable, err = check_cloud_connectivity()
     own_session = db is None
     session = LocalSessionLocal() if own_session else db
@@ -614,8 +638,16 @@ def _apply_payload_to_target(
     model = MODEL_MAP[entity_type]
     obj = existing_obj or model()
 
-    if entity_type != "setting" and data.get("uuid"):
-        obj.uuid = data["uuid"]
+    if entity_type != "setting":
+        payload_uuid = data.get("uuid")
+        if not payload_uuid:
+            raise ValueError(f"Cannot apply {entity_type} payload without a UUID.")
+        existing_uuid = getattr(obj, "uuid", None)
+        if existing_uuid and existing_uuid != payload_uuid:
+            raise ValueError(
+                f"Refusing to replace the UUID of an existing {entity_type} record."
+            )
+        obj.uuid = payload_uuid
 
     if entity_type == "user":
         obj.username = data["username"]
@@ -959,6 +991,42 @@ def _push_one_outbox_item(local_db: Session, cloud_db: Session, outbox: SyncOutb
             outbox.last_error = "The cloud record was deleted while this local change was pending."
             local_db.add(outbox)
             return "conflict"
+
+    payload_uuid = data.get("uuid")
+    cloud_uuid = getattr(cloud_obj, "uuid", None)
+    if payload_uuid and cloud_uuid and str(payload_uuid) != str(cloud_uuid):
+        local_obj = _find_by_uuid_or_natural_key(local_db, entity_type, data)
+        local_uuid = getattr(local_obj, "uuid", None)
+        local_data = (
+            _serialize_entity(entity_type, local_obj)
+            if local_obj is not None and str(local_uuid) == str(payload_uuid)
+            else data
+        )
+        remote_data = _serialize_entity(entity_type, cloud_obj)
+        _record_conflict(
+            local_db=local_db,
+            entity_type=entity_type,
+            entity_uuid=str(payload_uuid),
+            local_id=str(
+                outbox.local_id
+                or getattr(local_obj, "id", getattr(local_obj, "key", ""))
+            ),
+            remote_id=str(getattr(cloud_obj, "id", getattr(cloud_obj, "key", ""))),
+            local_data=local_data,
+            remote_data=remote_data,
+            local_updated_at=getattr(local_obj, "updated_at", None),
+            remote_updated_at=getattr(cloud_obj, "updated_at", None),
+        )
+        if local_obj is not None and str(local_uuid) == str(payload_uuid):
+            if hasattr(local_obj, "sync_status"):
+                local_obj.sync_status = "conflict"
+                local_db.add(local_obj)
+        outbox.status = "conflict"
+        outbox.last_error = (
+            "The cloud natural key belongs to a different UUID; manual resolution is required."
+        )
+        local_db.add(outbox)
+        return "conflict"
 
     # Special idempotent delta handling for inventory logs (prevents double deduction/addition!)
     if entity_type == "inventory_log":
@@ -1419,6 +1487,29 @@ def _pull_cloud_updates(local_db: Session, cloud_db: Session) -> tuple[int, int]
                     continue
                 continue
 
+            local_uuid = getattr(local_obj, "uuid", None)
+            if (
+                remote_uuid
+                and local_uuid
+                and str(remote_uuid) != str(local_uuid)
+            ):
+                _record_conflict(
+                    local_db=local_db,
+                    entity_type=entity_type,
+                    entity_uuid=str(remote_uuid),
+                    local_id=str(getattr(local_obj, "id", getattr(local_obj, "key", ""))),
+                    remote_id=str(getattr(remote_obj, "id", getattr(remote_obj, "key", ""))),
+                    local_data=_serialize_entity(entity_type, local_obj),
+                    remote_data=remote_data,
+                    local_updated_at=getattr(local_obj, "updated_at", None),
+                    remote_updated_at=getattr(remote_obj, "updated_at", None),
+                )
+                if hasattr(local_obj, "sync_status"):
+                    local_obj.sync_status = "conflict"
+                    local_db.add(local_obj)
+                conflicts += 1
+                continue
+
             # If local is awaiting sync or conflicted, check before touching
             local_status = getattr(local_obj, "sync_status", "synced")
             local_hash = compute_entity_hash(entity_type, local_obj)
@@ -1476,6 +1567,34 @@ def run_sync(force_pull: bool = True) -> dict[str, Any]:
     4. Pull remote updates from NeonDB into local SQLite.
     """
     global _cloud_schema_initialized
+
+    if settings.API_DATABASE_MODE == "postgres":
+        reachable, error = check_cloud_connectivity()
+        status = "ONLINE" if reachable else "OFFLINE"
+        summary = {
+            "status": status,
+            "is_online": reachable,
+            "cloud_configured": True,
+            "cloud_target": "PostgreSQL Primary",
+            "local_storage": "PostgreSQL Primary",
+            "pending_count": 0,
+            "synced_count": 0,
+            "failed_count": 0,
+            "conflict_count": 0,
+        }
+        return {
+            "status": status,
+            "pushed_count": 0,
+            "pulled_count": 0,
+            "failed_count": 0,
+            "conflict_count": 0,
+            "message": (
+                "PostgreSQL-primary mode is active; local-to-cloud synchronization is disabled."
+                if reachable
+                else f"Primary PostgreSQL database is unreachable: {error or 'connection failed'}"
+            ),
+            "sync_status": summary,
+        }
 
     if not _sync_lock.acquire(blocking=False):
         with LocalSessionLocal() as db:
@@ -1666,6 +1785,11 @@ def resolve_sync_conflict(
     strategy: str,
     resolution_note: str | None = None,
 ) -> SyncConflict:
+    if settings.API_DATABASE_MODE == "postgres":
+        raise RuntimeError(
+            "Sync conflict resolution is unavailable when PostgreSQL is the API primary database."
+        )
+
     conflict = local_db.query(SyncConflict).filter(SyncConflict.id == conflict_id).first()
     if conflict is None:
         raise ValueError("Conflict not found.")

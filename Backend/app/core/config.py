@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+
 from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
 
@@ -11,6 +13,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "Coffee Shop API"
     DATABASE_URL: str
     LOCAL_DATABASE_URL: str = f"sqlite:///{DEFAULT_LOCAL_DB_PATH}"
+    API_DATABASE_MODE: Literal["local", "postgres"] = "local"
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30

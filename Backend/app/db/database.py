@@ -73,9 +73,25 @@ SessionLocal = CloudSessionLocal
 Base = declarative_base()
 
 
+def get_api_engine():
+    """Return the configured primary engine for API requests."""
+    if settings.API_DATABASE_MODE == "postgres":
+        if cloud_engine.dialect.name != "postgresql":
+            raise RuntimeError(
+                "API_DATABASE_MODE=postgres requires DATABASE_URL to use PostgreSQL."
+            )
+        return cloud_engine
+    return local_engine
+
+
 def get_db():
-    """Yield a session backed by the local SQLite database for reliable offline/online reads and writes."""
-    db = LocalSessionLocal()
+    """Yield a session for the selected API primary database."""
+    session_factory = (
+        CloudSessionLocal
+        if settings.API_DATABASE_MODE == "postgres"
+        else LocalSessionLocal
+    )
+    db = session_factory()
     try:
         yield db
     finally:

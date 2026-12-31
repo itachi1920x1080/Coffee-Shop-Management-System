@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.db.database import get_db, local_engine
+from app.db.database import get_api_engine, get_db
 from app.db.schema_sync import ensure_local_schema
 from app.core.config import settings
 from app.services.sync_service import (
@@ -61,18 +61,28 @@ from app.api.routes import table as table_route
 from app.api.routes import upload as upload_route
 from app.api.routes import user as user_route
 
-# Ensure local SQLite schema exists immediately (never blocks on offline startup)
-ensure_local_schema(local_engine)
+# Local mode bootstraps SQLite for offline startup. Hosted PostgreSQL is migrated
+# explicitly with Alembic before the service starts.
+if settings.API_DATABASE_MODE == "local":
+    from app.db.database import local_engine
+
+    ensure_local_schema(local_engine)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    initialize_local_and_sync()
-    start_sync_worker()
-    try:
-        yield
-    finally:
-        stop_sync_worker()
+    if settings.API_DATABASE_MODE == "local":
+        initialize_local_and_sync()
+        start_sync_worker()
+        try:
+            yield
+        finally:
+            stop_sync_worker()
+        return
+
+    with get_api_engine().connect() as connection:
+        connection.execute(text("SELECT 1"))
+    yield
 
 
 app = FastAPI(title="Coffee Shop API", lifespan=lifespan)
@@ -152,5 +162,7 @@ def check_db_connection(db: Session = Depends(get_db)):
         "status": "success",
         "message": "Database connection active!",
         "mode": "online" if sync_summary["is_online"] else "offline",
+        "database_mode": settings.API_DATABASE_MODE,
+        "primary_database": get_api_engine().dialect.name,
         "sync_status": sync_summary["status"],
     }

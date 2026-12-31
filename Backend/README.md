@@ -12,10 +12,10 @@ FastAPI backend for the Coffee Shop Management System. It serves the management 
 
 ## Architecture and limitations
 
-- API route dependencies use the local SQLite session (`LOCAL_DATABASE_URL`); the default database file is `Backend/coffee_shop.db`.
-- `DATABASE_URL` configures the separate cloud engine used by the synchronization service and Alembic.
+- `API_DATABASE_MODE=local` routes API requests to the local SQLite session (`LOCAL_DATABASE_URL`) and enables the SQLite-to-PostgreSQL offline sync worker. This is the default laptop mode.
+- `API_DATABASE_MODE=postgres` routes API requests directly to the shared PostgreSQL database configured by `DATABASE_URL`; the local-to-cloud sync worker is disabled in this mode.
 - Sync tests use isolated SQLite databases to simulate the cloud. A live Neon connection and production synchronization have not been verified.
-- The sync worker and local SQLite primary-store design are suitable for the single-laptop offline workflow. **This is not currently ready for a typical ephemeral Render deployment**: Render's filesystem is not persistent by default, and API requests continue to use local SQLite rather than Neon as their primary database. Do not deploy until the production database/storage architecture is selected and verified.
+- The sync worker and local SQLite primary-store design are for the single-laptop offline workflow. Hosted deployments should use `API_DATABASE_MODE=postgres` and apply Alembic migrations before starting the API. PostgreSQL-primary mode has not yet been verified against a disposable PostgreSQL server or live Neon.
 - AI text/image generation and external image services require internet access and their provider credentials.
 - Poster generation and deletion require manager/admin access; poster history, poster downloads, and uploaded files require authentication. The current Frontend uses direct image/download URLs, so it must send bearer-authenticated requests (for example, fetch image blobs) before these protected assets can display or download.
 
@@ -43,6 +43,7 @@ Edit `.env` with private values before starting the API. `DATABASE_URL` and `SEC
 | Variable | Required | Purpose |
 |---|---:|---|
 | `DATABASE_URL` | Yes | Cloud PostgreSQL URL used by cloud sync and Alembic. |
+| `API_DATABASE_MODE` | No | `local` (default) uses SQLite and sync; `postgres` uses `DATABASE_URL` as the API primary and disables local-to-cloud replication. |
 | `LOCAL_DATABASE_URL` | No | Local SQLite URL; defaults to the persistent `Backend/coffee_shop.db` path. |
 | `SECRET_KEY` | Yes | Private signing key for JWTs. Generate a strong random value. |
 | `ALGORITHM` | No | JWT signing algorithm; defaults to `HS256`. |
@@ -85,6 +86,8 @@ The routers are registered under these prefixes; Swagger is the authoritative pe
 | `/sync` | Connection status, sync runs, records, and conflicts. |
 | `/ai`, `/ai-poster` | External AI generation and poster operations. |
 
+Menu numeric IDs are local to the configured primary database. Use `GET /menus/{id}` for that database's numeric ID, or `GET /menus/by-uuid/{uuid}` to address a menu consistently across local and cloud databases.
+
 Protected endpoints require `Authorization: Bearer <access_token>`. Obtain a token through `/auth/login`. Role requirements are defined by the route dependencies. Do not treat frontend-hidden controls as authorization.
 
 ## Database migrations
@@ -98,11 +101,13 @@ Set-Location .\Backend
 .\venv\Scripts\alembic.exe -c alembic.ini upgrade head
 ```
 
-The current migration graph has one head (`d91a3c7e4b20`). Run migrations only after backing up the intended database. Local SQLite schema creation is handled separately by `ensure_local_schema`; it does not mean the Alembic cloud migrations have been applied.
+The current migration graph has one head (`e6f4a2c91b73`). Run migrations only after backing up the intended database. Local SQLite schema creation is handled separately by `ensure_local_schema`; it does not mean the Alembic cloud migrations have been applied.
 
 ## Offline and online synchronization
 
-Local operations write to SQLite and enqueue synchronization records. The background worker checks cloud connectivity and retries pending records when the configured cloud database is reachable. Application-originated deletes publish durable cloud tombstones. Other devices soft-deactivate the corresponding local row without physically deleting it; if local edits are pending, synchronization records a conflict instead. Direct SQL deletes made outside the application do not create tombstones. Conflict handling preserves competing values for review; do not delete unsynchronized local data.
+In local mode, operations write to SQLite and enqueue synchronization records. The background worker checks cloud connectivity and retries pending records when the configured cloud database is reachable. Application-originated deletes publish durable cloud tombstones. Other devices soft-deactivate the corresponding local row without physically deleting it; if local edits are pending, synchronization records a conflict instead. Direct SQL deletes made outside the application do not create tombstones. Conflict handling preserves competing values for review; do not delete unsynchronized local data.
+
+In PostgreSQL-primary mode, API operations use PostgreSQL directly and the SQLite replication worker is not started. The `/sync` endpoints report zero pending replication work; they do not copy local SQLite records into PostgreSQL. Do not run both modes against the same database as concurrent writers or treat that as bidirectional synchronization.
 
 The automated sync tests simulate the cloud with temporary SQLite databases. They verify offline writes, persistence after reopening the local database, sync deduplication, tombstone propagation, preservation of historical references, and conflict resolution. They do **not** prove connectivity or correctness against a live Neon database.
 
@@ -136,4 +141,4 @@ Frontend API base URL should point to the deployed API only after deployment is 
 
 ## Deployment status
 
-No Render service configuration is included. Do not deploy this version as-is: the API uses local SQLite for business requests, and an ephemeral Render filesystem can lose that data on restart. A production-ready deployment needs an explicitly selected persistent-storage/database strategy, exact frontend CORS origin, production secrets, and tests against a safe non-production Neon database. No deployment or live database test has been performed.
+No Render service configuration is included. For a hosted service, set `API_DATABASE_MODE=postgres`, apply the reviewed Alembic migration chain to a disposable PostgreSQL database first, and configure production secrets plus the exact frontend CORS origin. Create/secure an initial administrator before leaving public registration disabled. Preserve local `API_DATABASE_MODE=local` for the laptop offline workflow. PostgreSQL-primary mode has not yet been tested against PostgreSQL; do not deploy until that validation and migration-history review are complete. No deployment or live database test has been performed.

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_manager, get_current_user
+from app.core.config import settings
 from app.db.database import get_db
 from app.models.sync import SyncConflict, SyncOutbox
 from app.models.user import User
@@ -58,6 +59,8 @@ def read_sync_records(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if settings.API_DATABASE_MODE == "postgres":
+        return []
     query = db.query(SyncOutbox)
     if status_filter:
         query = query.filter(SyncOutbox.status == status_filter.strip().lower())
@@ -74,6 +77,8 @@ def read_sync_conflicts(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_manager),
 ):
+    if settings.API_DATABASE_MODE == "postgres":
+        return []
     query = db.query(SyncConflict)
     if status_filter:
         query = query.filter(SyncConflict.status == status_filter.strip().lower())

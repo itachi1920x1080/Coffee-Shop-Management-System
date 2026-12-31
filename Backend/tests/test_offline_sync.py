@@ -230,6 +230,164 @@ def test_full_offline_to_online_sync_and_deduplication(dual_sync_env):
     reopened_engine.dispose()
 
 
+def test_sync_matches_menu_by_uuid_and_preserves_database_local_ids(
+    dual_sync_env,
+    monkeypatch,
+):
+    monkeypatch.setattr(sync_service.settings, "API_DATABASE_MODE", "local")
+    local_uuid = "351bbfc4-abf4-4e90-bf00-3d8a2a3f9e4c"
+    category_uuid = "1b2b9ee4-958d-4c65-83b3-751b0ff13f7a"
+
+    with dual_sync_env["LocalSess"]() as local_db:
+        category = Category(id=41, uuid=category_uuid, name="Test Category")
+        menu = Menu(
+            id=41,
+            uuid=local_uuid,
+            code="TEST-081",
+            category_id=category.id,
+            name="Test Menu Item 081",
+            price=2.5,
+            status=True,
+        )
+        local_db.add_all([category, menu])
+        local_db.flush()
+        queued = sync_service.queue_sync_change(local_db, "menu", menu)
+        assert queued is not None, (
+            sync_service.settings.API_DATABASE_MODE,
+            sync_service._is_app_local_db(local_db),
+        )
+        local_db.flush()
+        outbox = (
+            local_db.query(SyncOutbox)
+            .filter(SyncOutbox.entity_type == "menu", SyncOutbox.record_uuid == local_uuid)
+            .one()
+        )
+
+        with dual_sync_env["CloudSess"]() as cloud_db:
+            cloud_category = Category(
+                id=81,
+                uuid=category_uuid,
+                name="Test Category",
+            )
+            cloud_menu = Menu(
+                id=81,
+                uuid=local_uuid,
+                code="TEST-081",
+                category_id=cloud_category.id,
+                name="Test Menu Item 081",
+                price=2.5,
+                status=True,
+            )
+            cloud_db.add_all([cloud_category, cloud_menu])
+            cloud_db.commit()
+
+            assert sync_service._push_one_outbox_item(local_db, cloud_db, outbox) == "pushed"
+            cloud_db.commit()
+            local_db.commit()
+
+            _, conflicts = sync_service._pull_cloud_updates(local_db, cloud_db)
+            local_db.commit()
+
+            assert conflicts == 0
+            assert local_db.query(Menu).filter(Menu.uuid == local_uuid).count() == 1
+            assert cloud_db.query(Menu).filter(Menu.uuid == local_uuid).count() == 1
+            assert local_db.query(Menu).filter(Menu.uuid == local_uuid).one().id == 41
+            assert cloud_db.query(Menu).filter(Menu.uuid == local_uuid).one().id == 81
+            assert outbox.status == "synced"
+
+
+def test_sync_conflicts_instead_of_replacing_uuid_on_natural_key_match(
+    dual_sync_env,
+    monkeypatch,
+):
+    monkeypatch.setattr(sync_service.settings, "API_DATABASE_MODE", "local")
+    local_uuid = "351bbfc4-abf4-4e90-bf00-3d8a2a3f9e4c"
+    cloud_uuid = "a9d4bd9d-fdd8-4cf3-b6bd-4dbb02f6b123"
+
+    with dual_sync_env["LocalSess"]() as local_db:
+        local_category = Category(
+            uuid="1b2b9ee4-958d-4c65-83b3-751b0ff13f7a",
+            name="Local Test Category",
+        )
+        local_db.add(local_category)
+        local_db.flush()
+        local_menu = Menu(
+            uuid=local_uuid,
+            code="TEST-CONFLICT",
+            category_id=local_category.id,
+            name="Local identity",
+            price=2.5,
+            status=True,
+        )
+        local_db.add(local_menu)
+        local_db.flush()
+        queued = sync_service.queue_sync_change(local_db, "menu", local_menu)
+        assert queued is not None, (
+            sync_service.settings.API_DATABASE_MODE,
+            sync_service._is_app_local_db(local_db),
+        )
+        local_db.flush()
+        outbox = (
+            local_db.query(SyncOutbox)
+            .filter(SyncOutbox.entity_type == "menu", SyncOutbox.record_uuid == local_uuid)
+            .one()
+        )
+
+        with dual_sync_env["CloudSess"]() as cloud_db:
+            cloud_category = Category(
+                uuid="1b2b9ee4-958d-4c65-83b3-751b0ff13f7a",
+                name="Cloud Test Category",
+            )
+            cloud_db.add(cloud_category)
+            cloud_db.flush()
+            cloud_menu = Menu(
+                uuid=cloud_uuid,
+                code="TEST-CONFLICT",
+                category_id=cloud_category.id,
+                name="Cloud identity",
+                price=5.0,
+                status=True,
+            )
+            cloud_db.add(cloud_menu)
+            cloud_db.commit()
+
+            assert sync_service._push_one_outbox_item(local_db, cloud_db, outbox) == "conflict"
+            local_db.commit()
+
+            saved_cloud = cloud_db.query(Menu).filter(Menu.id == cloud_menu.id).one()
+            assert saved_cloud.uuid == cloud_uuid
+            assert saved_cloud.name == "Cloud identity"
+            assert local_db.query(Menu).filter(Menu.uuid == local_uuid).count() == 1
+            assert local_db.query(SyncConflict).filter(
+                SyncConflict.entity_type == "menu",
+                SyncConflict.entity_uuid == local_uuid,
+                SyncConflict.status == "open",
+            ).count() == 1
+            assert outbox.status == "conflict"
+
+            _, pull_conflicts = sync_service._pull_cloud_updates(local_db, cloud_db)
+            local_db.commit()
+            assert pull_conflicts >= 1
+            assert (
+                local_db.query(Menu).filter(Menu.uuid == local_uuid).one().name
+                == "Local identity"
+            )
+
+
+def test_serializing_existing_menu_without_uuid_fails_instead_of_inventing_identity():
+    menu = Menu(
+        uuid=None,
+        code="LEGACY-NO-UUID",
+        category_id=1,
+        name="Legacy menu",
+        price=2.5,
+        status=True,
+    )
+
+    with pytest.raises(ValueError, match="without a UUID"):
+        sync_service._serialize_entity("menu", menu)
+
+
 def test_cloud_delete_tombstone_preserves_history_and_hides_customer(
     dual_sync_env,
     tmp_path,
@@ -327,7 +485,16 @@ def test_cloud_delete_tombstone_preserves_history_and_hides_customer(
         peer_engine.dispose()
 
 
-def test_cloud_delete_conflicts_with_pending_local_change(dual_sync_env, tmp_path):
+def test_cloud_delete_conflicts_with_pending_local_change(
+    dual_sync_env,
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        customer_routes.crud_customer,
+        "trigger_background_sync_if_local",
+        lambda db: None,
+    )
     CloudSess = dual_sync_env["CloudSess"]
     LocalSess = dual_sync_env["LocalSess"]
     with CloudSess() as cloud_db:
@@ -359,7 +526,8 @@ def test_cloud_delete_conflicts_with_pending_local_change(dual_sync_env, tmp_pat
                 .one()
             )
             peer_customer.name = "Unsynced local name"
-            sync_service.queue_sync_change(peer_db, "customer", peer_customer)
+            queued = sync_service.queue_sync_change(peer_db, "customer", peer_customer)
+            assert queued is not None
             peer_db.commit()
 
         with LocalSess() as local_db:
@@ -369,7 +537,19 @@ def test_cloud_delete_conflicts_with_pending_local_change(dual_sync_env, tmp_pat
                 .one()
             )
             customer_routes.crud_customer.delete_customer(local_db, local_customer)
-        sync_service.run_sync(force_pull=True)
+            assert local_db.query(SyncOutbox).filter(
+                SyncOutbox.entity_type == "customer",
+                SyncOutbox.record_uuid == customer_uuid,
+                SyncOutbox.operation == "delete",
+            ).count() == 1
+        sync_result = sync_service.run_sync(force_pull=True)
+        assert sync_result["pushed_count"] >= 1, sync_result
+        with CloudSess() as cloud_db:
+            assert cloud_db.query(Customer).filter(Customer.uuid == customer_uuid).count() == 0
+            assert cloud_db.query(SyncTombstone).filter(
+                SyncTombstone.entity_type == "customer",
+                SyncTombstone.record_uuid == customer_uuid,
+            ).count() == 1
 
         with PeerSess() as peer_db, CloudSess() as cloud_db:
             _pulled, conflicts = sync_service._pull_cloud_updates(peer_db, cloud_db)

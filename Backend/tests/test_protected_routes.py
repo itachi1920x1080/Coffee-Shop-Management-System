@@ -104,6 +104,32 @@ def test_cashier_cannot_read_internal_menu_recipe():
     assert response.status_code == 403
 
 
+def test_menu_can_be_retrieved_by_global_uuid_without_changing_local_id(monkeypatch):
+    menu_uuid = "351bbfc4-abf4-4e90-bf00-3d8a2a3f9e4c"
+    menu = SimpleNamespace(id=81, uuid=menu_uuid)
+    monkeypatch.setattr(menu_route.crud_menu, "get_menu_by_uuid", lambda db, menu_uuid: menu)
+    monkeypatch.setattr(
+        menu_route,
+        "serialize_menu",
+        lambda db, menu, include_internal_stock_details: {
+            "id": menu.id,
+            "uuid": menu.uuid,
+            "code": "TEST-081",
+            "category_id": 1,
+            "name": "Test Menu Item 081",
+            "price": 2.5,
+            "status": True,
+        },
+    )
+
+    response = _client(db=Mock()).get(f"/menus/by-uuid/{menu_uuid}")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == 81
+    assert response.json()["uuid"] == menu_uuid
+    assert response.json()["code"] == "TEST-081"
+
+
 def test_menu_database_diagnostic_is_admin_only_and_returns_target_rows():
     unauthenticated = _client()
     assert unauthenticated.get("/debug/menu-records").status_code == 401

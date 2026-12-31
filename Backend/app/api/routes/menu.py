@@ -1,6 +1,7 @@
 import logging
 import os
 from typing import Annotated, List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -144,6 +145,14 @@ def read_menus(
         items = [item for item in items if item.availability_status == normalized]
 
     return items
+
+
+@router.get("/by-uuid/{menu_uuid}", response_model=MenuResponse)
+def read_menu_by_uuid(menu_uuid: UUID, db: Session = Depends(get_db)):
+    menu = crud_menu.get_menu_by_uuid(db, menu_uuid=str(menu_uuid))
+    if not menu:
+        raise HTTPException(status_code=404, detail="Menu not found")
+    return serialize_menu(db, menu, include_internal_stock_details=False)
 
 
 @router.get("/{menu_id}", response_model=MenuResponse)
